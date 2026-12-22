@@ -12,6 +12,7 @@ local PAD      = 5
 local SET_W    = 180
 local SET_H    = 196
 local VIS_POLL = 2.0
+local MARK_POLL = 0.5   -- how often to rescan which marks are in use
 
 -- Raid mark strip
 local NUM_MARKS    = 8
@@ -106,6 +107,8 @@ end
 local mainFrame, settingsFrame
 local buttons = {}
 local markButtons = {}
+local markByIdx = {}      -- raid target index -> its button in the strip
+local marksInUse = {}     -- raid target index -> true when seen on a unit
 local markSideBtn
 local UpdateLayout, UpdateVisibility
 
@@ -313,13 +316,19 @@ local function MakeMarkButton(idx)
             ApplyMark(idx)
         end
     end)
+    mb.tex = tex
+
+    markByIdx[idx] = mb
+
     mb:SetScript("OnEnter", function()
         OnAnyEnter()
         GameTooltip:SetOwner(this, "ANCHOR_TOP")
-        GameTooltip:SetText(
-            "Mark target: "..MARK_NAMES[idx].."\n"..
-            "|cffaaaaaaClick again to remove.  Right-click clears any mark.|r",
-            1, 1, 1)
+        local tip = "Mark target: "..MARK_NAMES[idx]
+        if marksInUse[idx] then
+            tip = tip.."\n|cffff8800Already in use.|r |cffaaaaaaClicking moves it to your target.|r"
+        end
+        tip = tip.."\n|cffaaaaaaClick again to remove.  Right-click clears any mark.|r"
+        GameTooltip:SetText(tip, 1, 1, 1)
         GameTooltip:Show()
     end)
     mb:SetScript("OnLeave", function()
@@ -327,6 +336,133 @@ local function MakeMarkButton(idx)
         GameTooltip:Hide()
     end)
     return mb
+end
+
+-- Gray out a mark icon while that mark is on something, so it is easy to
+-- see which marks are taken. The button still works, so a mark can be moved.
+local function SetMarkInUseLook(mb, inUse)
+    -- Fade the icon out while the mark is in use
+    if inUse then
+        mb.tex:SetVertexColor(1, 1, 1, 0.3)
+    else
+        mb.tex:SetVertexColor(1, 1, 1, 1)
+    end
+end
+
+-- Check one unit for a raid mark and note it as in use
+local function NoteUnitMark(unit, found)
+    if UnitExists(unit) then
+        local m = GetRaidTargetIndex(unit)
+        if m and m > 0 and not found[m] then
+            found[m] = { name = UnitName(unit) or "?", unit = unit }
+        end
+    end
+end
+
+-- ClassicAPI adds unit tokens mark1..mark8 (star..skull) that point at
+-- whatever unit wears that mark, targeted or not. UnitExists("markN") is
+-- false when the mark is unset or out of range. pcall keeps this safe on a
+-- client without ClassicAPI, where these tokens don't exist.
+local function MarkTokenUnit(idx)
+    local ok, exists = pcall(UnitExists, "mark"..idx)
+    if ok and exists then return "mark"..idx end
+    return nil
+end
+
+-- Find every mark in use. Mark tokens first (ClassicAPI); then the group,
+-- their pets, and everything they (and we) are targeting, as a fallback.
+local function FindMarks()
+    local found = {}
+    for idx = 1, NUM_MARKS do
+        local u = MarkTokenUnit(idx)
+        if u then found[idx] = { name = UnitName(u) or "?", unit = u } end
+    end
+    NoteUnitMark("player", found)
+    NoteUnitMark("pet", found)
+    NoteUnitMark("target", found)
+    NoteUnitMark("targettarget", found)
+    NoteUnitMark("mouseover", found)
+    local nRaid = GetNumRaidMembers()
+    if nRaid > 0 then
+        for i = 1, nRaid do
+            NoteUnitMark("raid"..i, found)
+            NoteUnitMark("raid"..i.."target", found)
+            NoteUnitMark("raidpet"..i, found)
+        end
+    else
+        for i = 1, GetNumPartyMembers() do
+            NoteUnitMark("party"..i, found)
+            NoteUnitMark("party"..i.."target", found)
+            NoteUnitMark("partypet"..i, found)
+        end
+        NoteUnitMark("pettarget", found)
+    end
+    return found
+end
+
+-- Apply the look on every scan (not only on change) so a missed update
+-- can never leave an icon stuck in the wrong state.
+local scanErrShown = false
+local function ScanMarksInner()
+    local found = FindMarks()
+    for idx = 1, NUM_MARKS do
+        local inUse = found[idx] and true or false
+        marksInUse[idx] = inUse
+        if markByIdx[idx] then SetMarkInUseLook(markByIdx[idx], inUse) end
+    end
+end
+
+local function ScanMarks()
+    if not mainFrame or not mainFrame:IsShown() then return end
+    local ok, err = pcall(ScanMarksInner)
+    if not ok and not scanErrShown then
+        scanErrShown = true
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff6600[BigTimer]|r Mark scan error: "..tostring(err))
+    end
+end
+
+-- /bigtimer marks : list which marks BigTimer can see and on whom
+SLASH_BIGTIMER1 = "/bigtimer"
+SlashCmdList["BIGTIMER"] = function(msg)
+    local found = FindMarks()
+    local any = false
+    for idx = NUM_MARKS, 1, -1 do
+        if found[idx] then
+            any = true
+            DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r "..
+                MARK_NAMES[idx]..": "..found[idx].name.." ("..found[idx].unit..")")
+        end
+    end
+    if not any then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r No marks seen on any unit I can check.")
+    end
+end
+
+-- Clear every mark, even ones on mobs nobody can see. Each mark can only be
+-- on one unit, so putting marks 8..1 on the player in turn pulls each one off
+-- whatever it was on, then 0 clears the player. One pass leaves Star on the
+-- player, so the same pass runs again a moment later to finish the job.
+local function ClearMarksPass()
+    for i = NUM_MARKS, 0, -1 do
+        SetRaidTarget("player", i)
+    end
+end
+
+local CLEAR_DELAY = 0.3
+local clearTimer = CreateFrame("Frame")
+clearTimer:Hide()
+clearTimer:SetScript("OnUpdate", function()
+    this.left = this.left - arg1
+    if this.left <= 0 then
+        this:Hide()
+        ClearMarksPass()
+    end
+end)
+
+local function ClearAllMarks()
+    ClearMarksPass()
+    clearTimer.left = CLEAR_DELAY
+    clearTimer:Show()
 end
 
 local function MakeClearButton()
@@ -343,11 +479,18 @@ local function MakeClearButton()
     local hl = cb:GetHighlightTexture()
     if hl then hl:SetBlendMode("ADD") end
 
-    cb:SetScript("OnClick", function() ApplyMark(0) end)
+    cb:SetScript("OnClick", function()
+        if IsShiftKeyDown() then
+            ClearAllMarks()
+        else
+            ApplyMark(0)
+        end
+    end)
     cb:SetScript("OnEnter", function()
         OnAnyEnter()
         GameTooltip:SetOwner(this, "ANCHOR_TOP")
-        GameTooltip:SetText("Clear target's mark", 1, 1, 1)
+        GameTooltip:SetText("Clear target's mark\n"..
+            "|cffaaaaaaShift-click: clear ALL marks|r", 1, 1, 1)
         GameTooltip:Show()
     end)
     cb:SetScript("OnLeave", function()
@@ -623,6 +766,23 @@ local function OnLoad()
         if acc >= VIS_POLL then acc = 0; UpdateVisibility() end
     end)
     UpdateVisibility()
+
+    -- Keep the in-use look of the mark icons current. Events catch our own
+    -- changes right away; the timer catches marks other people set or that
+    -- come into view when someone changes target.
+    local markAcc = 0
+    local markWatch = CreateFrame("Frame")
+    -- pcall in case this client doesn't know the event; the timer still covers it
+    pcall(markWatch.RegisterEvent, markWatch, "RAID_TARGET_UPDATE")
+    markWatch:RegisterEvent("PLAYER_TARGET_CHANGED")
+    markWatch:RegisterEvent("PARTY_MEMBERS_CHANGED")
+    markWatch:RegisterEvent("RAID_ROSTER_UPDATE")
+    markWatch:SetScript("OnEvent", function() ScanMarks() end)
+    markWatch:SetScript("OnUpdate", function()
+        markAcc = markAcc + arg1
+        if markAcc >= MARK_POLL then markAcc = 0; ScanMarks() end
+    end)
+    ScanMarks()
 
     -- Start faded; brightens on first mouse-over
     mainFrame:SetAlpha(0.25)

@@ -36,6 +36,11 @@ A strip of the 8 raid target icons sits inside the bar, in order from Skull to S
 * **Left-click** an icon to put that mark on your target
 * **Left-click the same icon again** to remove it
 * **Right-click** any icon, or click the **clear** button at the end, to clear your target's mark
+* **Shift-click** the **clear** button to remove every mark, even ones on mobs out of range
+
+Marks that are already on something fade out, so it's easy to see which ones are free. You can still click a faded mark to move it to your target. With ClassicAPI installed, BigTimer sees every mark in range. Without it, it can only see marks on your target, your mouseover, and your group's targets.
+
+Type `/bigtimer` to list the marks currently in use and who has them.
 
 The icons scale to fit the length of the bar and share its border.
 
