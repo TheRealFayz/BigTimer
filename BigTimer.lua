@@ -9,6 +9,10 @@ local BTN_W    = 36
 local BTN_H    = 26
 local BTN_GAP  = 2
 local PAD      = 5
+-- The bar is always as long as 9 full-size buttons. That size was fixed
+-- before the Marks button was added, so the bar keeps the same outline and
+-- doesn't move on screen; the short-label buttons get narrower to make room.
+local BAR_SLOTS = 9
 local SET_W    = 180
 local SET_H    = 196
 local VIS_POLL = 2.0
@@ -164,12 +168,26 @@ UpdateLayout = function()
     -- Length of the timer button group along the bar, and its thickness across it
     local rowLen, cross
     if isH then
-        rowLen = n*BTN_W + (n-1)*BTN_GAP
+        rowLen = BAR_SLOTS*BTN_W + (BAR_SLOTS-1)*BTN_GAP
         cross  = BTN_H
     else
-        rowLen = n*BTN_H + (n-1)*BTN_GAP
+        rowLen = BAR_SLOTS*BTN_H + (BAR_SLOTS-1)*BTN_GAP
         cross  = BTN_W
     end
+
+    -- Fit all buttons into rowLen. Horizontal: wide buttons (Break, Ready,
+    -- Marks, Cfg) keep full width and the narrow ones (10..60, X) share
+    -- what's left. Vertical: every button gets the same height.
+    local nNarrow = 0
+    for _, btn in ipairs(buttons) do
+        if btn.narrow then nNarrow = nNarrow + 1 end
+    end
+    local free = rowLen - (n-1)*BTN_GAP
+    local narrowW = BTN_W
+    if nNarrow > 0 then
+        narrowW = (free - (n - nNarrow)*BTN_W) / nNarrow
+    end
+    local vertH = free / n
 
     -- Size the icons (8 marks + clear) so they always fit inside the length
     -- of the timer bar, then spread them evenly so the strip lines up with both ends.
@@ -211,17 +229,21 @@ UpdateLayout = function()
     mainFrame:SetWidth(fw)
     mainFrame:SetHeight(fh)
 
+    local pos = 0
     for i, btn in ipairs(buttons) do
         btn:ClearAllPoints()
         if isH then
-            btn:SetPoint("TOPLEFT", mainFrame, "TOPLEFT",
-                bx + (i-1)*(BTN_W+BTN_GAP), -by)
+            local w = btn.narrow and narrowW or BTN_W
+            btn:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", bx + pos, -by)
+            btn:SetWidth(w)
+            btn:SetHeight(BTN_H)
+            pos = pos + w + BTN_GAP
         else
-            btn:SetPoint("TOPLEFT", mainFrame, "TOPLEFT",
-                bx, -(by + (i-1)*(BTN_H+BTN_GAP)))
+            btn:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", bx, -(by + pos))
+            btn:SetWidth(BTN_W)
+            btn:SetHeight(vertH)
+            pos = pos + vertH + BTN_GAP
         end
-        btn:SetWidth(BTN_W)
-        btn:SetHeight(BTN_H)
     end
 
     for i, mb in ipairs(markButtons) do
@@ -421,21 +443,16 @@ local function ScanMarks()
     end
 end
 
--- /bigtimer marks : list which marks BigTimer can see and on whom
-SLASH_BIGTIMER1 = "/bigtimer"
-SlashCmdList["BIGTIMER"] = function(msg)
+-- Lines describing every mark in use, Skull first (used by the Marks button)
+local function MarkReportLines()
     local found = FindMarks()
-    local any = false
+    local lines = {}
     for idx = NUM_MARKS, 1, -1 do
         if found[idx] then
-            any = true
-            DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r "..
-                MARK_NAMES[idx]..": "..found[idx].name.." ("..found[idx].unit..")")
+            table.insert(lines, MARK_NAMES[idx]..": "..found[idx].name)
         end
     end
-    if not any then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r No marks seen on any unit I can check.")
-    end
+    return lines
 end
 
 -- Clear every mark, even ones on mobs nobody can see. Each mark can only be
@@ -712,6 +729,7 @@ local function OnLoad()
     for _, sec in ipairs({10, 15, 20, 30, 60}) do
         local s = sec
         local btn = MakeButton(tostring(s), "Pull in "..s.." seconds")
+        btn.narrow = true
         btn:SetScript("OnClick", function() FirePull(s) end)
         buttons[table.getn(buttons)+1] = btn
     end
@@ -743,7 +761,42 @@ local function OnLoad()
         "|cffff8800Note:|r if no timer is active,\n"..
         "BigWigs starts a 6s pull instead.")
     xBtn:SetScript("OnClick", function() FirePull(0) end)
+    xBtn.narrow = true
     buttons[table.getn(buttons)+1] = xBtn
+
+    -- Marks button: hover to see which marks are in use, click to post the
+    -- list to your chat window
+    local marksBtn = MakeButton("Marks", nil)
+    marksBtn:SetScript("OnEnter", function()
+        OnAnyEnter()
+        GameTooltip:SetOwner(this, "ANCHOR_TOP")
+        GameTooltip:SetText("Marks in use", 1, 1, 1)
+        local lines = MarkReportLines()
+        if table.getn(lines) == 0 then
+            GameTooltip:AddLine("None", 0.7, 0.7, 0.7)
+        else
+            for _, line in ipairs(lines) do
+                GameTooltip:AddLine(line, 1, 0.82, 0)
+            end
+        end
+        GameTooltip:AddLine("Click to show this list in chat", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    marksBtn:SetScript("OnLeave", function()
+        OnAnyLeave()
+        GameTooltip:Hide()
+    end)
+    marksBtn:SetScript("OnClick", function()
+        local lines = MarkReportLines()
+        if table.getn(lines) == 0 then
+            DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r No marks in use.")
+        else
+            for _, line in ipairs(lines) do
+                DEFAULT_CHAT_FRAME:AddMessage("|cffffff66[BigTimer]|r "..line)
+            end
+        end
+    end)
+    buttons[table.getn(buttons)+1] = marksBtn
 
     local cfgBtn = MakeButton("Cfg", "Open BigTimer settings")
     cfgBtn:SetScript("OnClick", function() OpenSettings() end)

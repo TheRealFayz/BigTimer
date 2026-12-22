@@ -28,6 +28,7 @@ The bar hides itself when you are not in a group, or don't have the role above.
 | **Break** | Starts a break timer (length is set in Settings). BigWigs always labels the bar "Pull" |
 | **Ready** | Sends a ready check |
 | **X** | Cancels the pull timer. If no timer is running, BigWigs starts a 6 second pull instead |
+| **Marks** | Hover to see which marks are in use and who has them. Click to post the list in your chat window |
 | **Cfg** | Opens the settings window |
 
 ## Raid Marks
@@ -39,8 +40,6 @@ A strip of the 8 raid target icons sits inside the bar, in order from Skull to S
 * **Shift-click** the **clear** button to remove every mark, even ones on mobs out of range
 
 Marks that are already on something fade out, so it's easy to see which ones are free. You can still click a faded mark to move it to your target. With ClassicAPI installed, BigTimer sees every mark in range. Without it, it can only see marks on your target, your mouseover, and your group's targets.
-
-Type `/bigtimer` to list the marks currently in use and who has them.
 
 The icons scale to fit the length of the bar and share its border.
 
